@@ -25,6 +25,19 @@ app.get('/', (req, res) => {
 io.on('connection', (socket) => {
   console.log(`User connected: ${socket.id}`);
 
+  // Handle incoming message
+  socket.on('send_message', (data) => {
+    const formattedMessage = {
+      id: Date.now() + '-' + Math.round(Math.random() * 1e5),
+      sender: data.sender || 'Anonymous',
+      text: data.text,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+    
+    // Broadcast message to all connected clients
+    io.emit('receive_message', formattedMessage);
+  });
+
   socket.on('disconnect', () => {
     console.log(`User disconnected: ${socket.id}`);
   });
