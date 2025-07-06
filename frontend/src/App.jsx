@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { io } from 'socket.io-client'
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000'
+const ROOMS = ['General', 'Tech Support', 'Random Discussions']
 
 function App() {
   const [socket, setSocket] = useState(null)
@@ -10,11 +11,13 @@ function App() {
   // App states
   const [username, setUsername] = useState('')
   const [isLoggedIn, setIsLoggedIn] = useState(false)
+  const [currentRoom, setCurrentRoom] = useState('General')
   const [message, setMessage] = useState('')
   const [messages, setMessages] = useState([])
 
   const messagesEndRef = useRef(null)
 
+  // Establish socket connection
   useEffect(() => {
     const newSocket = io(SOCKET_URL)
     setSocket(newSocket)
@@ -30,7 +33,18 @@ function App() {
     return () => newSocket.close()
   }, [])
 
-  // Auto scroll to bottom on new messages
+  // Join room when login state or room changes
+  useEffect(() => {
+    if (socket && isLoggedIn) {
+      socket.emit('join_room', {
+        username,
+        room: currentRoom,
+        previousRoom: null // Let server handle initial join, room changes will pass previous room
+      })
+    }
+  }, [socket, isLoggedIn])
+
+  // Auto scroll to bottom
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
@@ -42,13 +56,28 @@ function App() {
     }
   }
 
+  const handleRoomChange = (room) => {
+    if (room === currentRoom || !socket) return
+    
+    const prevRoom = currentRoom
+    setCurrentRoom(room)
+    setMessages([]) // Clear local feeds
+    
+    socket.emit('join_room', {
+      username,
+      room,
+      previousRoom: prevRoom
+    })
+  }
+
   const handleSendMessage = (e) => {
     e.preventDefault()
     if (!message.trim() || !socket) return
 
     socket.emit('send_message', {
       sender: username,
-      text: message.trim()
+      text: message.trim(),
+      room: currentRoom
     })
     setMessage('')
   }
@@ -62,7 +91,7 @@ function App() {
               Join Chat
             </h1>
             <p className="text-slate-400 text-sm">
-              Enter a display name to join the global chatroom
+              Enter a display name to join the chatrooms
             </p>
           </div>
           
@@ -81,7 +110,7 @@ function App() {
               type="submit"
               className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-sm transition-colors shadow-md shadow-indigo-600/20"
             >
-              Enter Chatroom
+              Enter Chatrooms
             </button>
           </form>
         </div>
@@ -92,7 +121,7 @@ function App() {
   return (
     <div className="flex flex-col h-screen bg-slate-950 text-slate-100 font-sans">
       {/* Header */}
-      <header className="border-b border-slate-900 bg-slate-950/80 backdrop-blur px-6 py-4 flex justify-between items-center">
+      <header className="border-b border-slate-900 bg-slate-950/80 backdrop-blur px-6 py-4 flex justify-between items-center z-50">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow-md shadow-indigo-600/30">
             C
@@ -110,59 +139,102 @@ function App() {
         </div>
       </header>
 
-      {/* Messages Feed */}
-      <main className="flex-1 overflow-y-auto px-6 py-6 space-y-4">
-        <div className="max-w-4xl mx-auto space-y-4">
-          {messages.length === 0 ? (
-            <div className="text-center py-20 text-slate-500 italic text-sm">
-              Global chatroom joined. Start typing below to begin chatting!
-            </div>
-          ) : (
-            messages.map((msg) => {
-              const isOwnMessage = msg.sender === username
-              return (
-                <div
-                  key={msg.id}
-                  className={`flex flex-col max-w-[70%] ${isOwnMessage ? 'ml-auto items-end' : 'mr-auto items-start'}`}
-                >
-                  <span className="text-xs text-slate-500 mb-1 px-1">
-                    {isOwnMessage ? 'You' : msg.sender} • {msg.timestamp}
-                  </span>
-                  <div
-                    className={`px-4 py-2.5 rounded-2xl text-sm shadow-md ${
-                      isOwnMessage ? 'bg-indigo-600 text-white rounded-tr-none' : 'bg-slate-900 text-slate-200 border border-slate-800 rounded-tl-none'
-                    }`}
-                  >
-                    {msg.text}
-                  </div>
-                </div>
-              )
-            })
-          )}
-          <div ref={messagesEndRef} />
-        </div>
-      </main>
+      {/* Main Panel */}
+      <div className="flex flex-1 overflow-hidden">
+        {/* Sidebar Rooms */}
+        <aside className="w-64 bg-slate-900/50 border-r border-slate-900 p-4 space-y-4 flex-shrink-0 hidden md:block">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 px-2">
+            Rooms
+          </h2>
+          <nav className="space-y-1">
+            {ROOMS.map((room) => (
+              <button
+                key={room}
+                onClick={() => handleRoomChange(room)}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  room === currentRoom
+                    ? 'bg-indigo-600 text-white shadow'
+                    : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+                }`}
+              >
+                # {room}
+              </button>
+            ))}
+          </nav>
+        </aside>
 
-      {/* Message Input Footer */}
-      <footer className="border-t border-slate-900 bg-slate-950 p-4">
-        <form onSubmit={handleSendMessage} className="max-w-4xl mx-auto flex gap-3">
-          <input
-            type="text"
-            placeholder="Type message here..."
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            disabled={!connected}
-            className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors placeholder-slate-500 disabled:opacity-50"
-          />
-          <button
-            type="submit"
-            disabled={!connected}
-            className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-800 text-white font-semibold px-6 py-3 rounded-xl text-sm transition-colors shadow-md shadow-indigo-600/20 disabled:opacity-50"
-          >
-            Send
-          </button>
-        </form>
-      </footer>
+        {/* Chat Area */}
+        <div className="flex-1 flex flex-col min-w-0">
+          {/* Mobile Room Nav */}
+          <div className="md:hidden border-b border-slate-900/60 p-3 bg-slate-900/35 flex gap-2 overflow-x-auto">
+            {ROOMS.map((room) => (
+              <button
+                key={room}
+                onClick={() => handleRoomChange(room)}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap ${
+                  room === currentRoom ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400'
+                }`}
+              >
+                # {room}
+              </button>
+            ))}
+          </div>
+
+          {/* Messages Feed */}
+          <main className="flex-1 overflow-y-auto px-6 py-6 space-y-4">
+            <div className="max-w-3xl mx-auto space-y-4">
+              {messages.length === 0 ? (
+                <div className="text-center py-20 text-slate-500 italic text-sm">
+                  Welcome to #{currentRoom}! Start typing below to begin chatting.
+                </div>
+              ) : (
+                messages.map((msg) => {
+                  const isOwnMessage = msg.sender === username
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex flex-col max-w-[70%] ${isOwnMessage ? 'ml-auto items-end' : 'mr-auto items-start'}`}
+                    >
+                      <span className="text-xs text-slate-500 mb-1 px-1">
+                        {isOwnMessage ? 'You' : msg.sender} • {msg.timestamp}
+                      </span>
+                      <div
+                        className={`px-4 py-2.5 rounded-2xl text-sm shadow-md ${
+                          isOwnMessage ? 'bg-indigo-600 text-white rounded-tr-none' : 'bg-slate-900 text-slate-200 border border-slate-800 rounded-tl-none'
+                        }`}
+                      >
+                        {msg.text}
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+          </main>
+
+          {/* Message Input Footer */}
+          <footer className="border-t border-slate-900 bg-slate-950 p-4">
+            <form onSubmit={handleSendMessage} className="max-w-3xl mx-auto flex gap-3">
+              <input
+                type="text"
+                placeholder={`Message #${currentRoom}...`}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                disabled={!connected}
+                className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors placeholder-slate-500 disabled:opacity-50"
+              />
+              <button
+                type="submit"
+                disabled={!connected}
+                className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-800 text-white font-semibold px-6 py-3 rounded-xl text-sm transition-colors shadow-md shadow-indigo-600/20 disabled:opacity-50"
+              >
+                Send
+              </button>
+            </form>
+          </footer>
+        </div>
+      </div>
     </div>
   )
 }

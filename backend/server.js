@@ -25,17 +25,34 @@ app.get('/', (req, res) => {
 io.on('connection', (socket) => {
   console.log(`User connected: ${socket.id}`);
 
-  // Handle incoming message
+  // Handle room joining
+  socket.on('join_room', (data) => {
+    const { username, room, previousRoom } = data;
+    
+    // Leave previous room if any
+    if (previousRoom) {
+      socket.leave(previousRoom);
+      console.log(`${username} left room: ${previousRoom}`);
+    }
+    
+    // Join new room
+    socket.join(room);
+    console.log(`${username} joined room: ${room}`);
+  });
+
+  // Handle incoming message (scoped to room)
   socket.on('send_message', (data) => {
+    const { sender, text, room } = data;
     const formattedMessage = {
       id: Date.now() + '-' + Math.round(Math.random() * 1e5),
-      sender: data.sender || 'Anonymous',
-      text: data.text,
+      sender: sender || 'Anonymous',
+      text: text,
+      room: room,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
     
-    // Broadcast message to all connected clients
-    io.emit('receive_message', formattedMessage);
+    // Broadcast message to room members only
+    io.to(room).emit('receive_message', formattedMessage);
   });
 
   socket.on('disconnect', () => {
