@@ -14,8 +14,11 @@ function App() {
   const [currentRoom, setCurrentRoom] = useState('General')
   const [message, setMessage] = useState('')
   const [messages, setMessages] = useState([])
+  const [roomUsers, setRoomUsers] = useState([])
+  const [typingUser, setTypingUser] = useState('')
 
   const messagesEndRef = useRef(null)
+  const typingTimeoutRef = useRef(null)
 
   // Establish socket connection
   useEffect(() => {
@@ -30,6 +33,20 @@ function App() {
       setMessages((prev) => [...prev, msg])
     })
 
+    // Listen for room users changes
+    newSocket.on('room_users', (users) => {
+      setRoomUsers(users)
+    })
+
+    // Listen for typing indicator
+    newSocket.on('user_typing', (data) => {
+      if (data.isTyping) {
+        setTypingUser(data.username)
+      } else {
+        setTypingUser('')
+      }
+    })
+
     return () => newSocket.close()
   }, [])
 
@@ -39,7 +56,7 @@ function App() {
       socket.emit('join_room', {
         username,
         room: currentRoom,
-        previousRoom: null // Let server handle initial join, room changes will pass previous room
+        previousRoom: null
       })
     }
   }, [socket, isLoggedIn])
@@ -61,7 +78,8 @@ function App() {
     
     const prevRoom = currentRoom
     setCurrentRoom(room)
-    setMessages([]) // Clear local feeds
+    setMessages([])
+    setRoomUsers([])
     
     socket.emit('join_room', {
       username,
@@ -70,9 +88,40 @@ function App() {
     })
   }
 
+  const handleInputChange = (e) => {
+    setMessage(e.target.value)
+    if (!socket) return
+
+    // Emit typing status
+    socket.emit('typing', {
+      room: currentRoom,
+      username,
+      isTyping: true
+    })
+
+    // Clear previous timeout
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
+
+    // Set timeout to stop typing status
+    typingTimeoutRef.current = setTimeout(() => {
+      socket.emit('typing', {
+        room: currentRoom,
+        username,
+        isTyping: false
+      })
+    }, 1500)
+  }
+
   const handleSendMessage = (e) => {
     e.preventDefault()
     if (!message.trim() || !socket) return
+
+    // Stop typing immediately on send
+    socket.emit('typing', {
+      room: currentRoom,
+      username,
+      isTyping: false
+    })
 
     socket.emit('send_message', {
       sender: username,
@@ -142,25 +191,41 @@ function App() {
       {/* Main Panel */}
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar Rooms */}
-        <aside className="w-64 bg-slate-900/50 border-r border-slate-900 p-4 space-y-4 flex-shrink-0 hidden md:block">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 px-2">
-            Rooms
-          </h2>
-          <nav className="space-y-1">
-            {ROOMS.map((room) => (
-              <button
-                key={room}
-                onClick={() => handleRoomChange(room)}
-                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  room === currentRoom
-                    ? 'bg-indigo-600 text-white shadow'
-                    : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
-                }`}
-              >
-                # {room}
-              </button>
-            ))}
-          </nav>
+        <aside className="w-64 bg-slate-900/50 border-r border-slate-900 p-4 space-y-6 flex-shrink-0 hidden md:flex flex-col">
+          <div className="space-y-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 px-2">
+              Rooms
+            </h2>
+            <nav className="space-y-1">
+              {ROOMS.map((room) => (
+                <button
+                  key={room}
+                  onClick={() => handleRoomChange(room)}
+                  className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                    room === currentRoom
+                      ? 'bg-indigo-600 text-white shadow'
+                      : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+                  }`}
+                >
+                  # {room}
+                </button>
+              ))}
+            </nav>
+          </div>
+
+          <div className="flex-1 space-y-3 flex flex-col min-h-0">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 px-2">
+              Active Users ({roomUsers.length})
+            </h2>
+            <ul className="space-y-1.5 overflow-y-auto flex-1 px-2">
+              {roomUsers.map((user, idx) => (
+                <li key={idx} className="text-xs text-slate-300 font-medium flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  {user} {user === username ? '(You)' : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
         </aside>
 
         {/* Chat Area */}
@@ -213,6 +278,11 @@ function App() {
             </div>
           </main>
 
+          {/* Typing indicator */}
+          <div className="px-6 py-1 max-w-3xl w-full mx-auto text-xs text-slate-500 italic h-4">
+            {typingUser && `${typingUser} is typing...`}
+          </div>
+
           {/* Message Input Footer */}
           <footer className="border-t border-slate-900 bg-slate-950 p-4">
             <form onSubmit={handleSendMessage} className="max-w-3xl mx-auto flex gap-3">
@@ -220,7 +290,7 @@ function App() {
                 type="text"
                 placeholder={`Message #${currentRoom}...`}
                 value={message}
-                onChange={(e) => setMessage(e.target.value)}
+                onChange={handleInputChange}
                 disabled={!connected}
                 className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500 transition-colors placeholder-slate-500 disabled:opacity-50"
               />

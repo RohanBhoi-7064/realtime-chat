@@ -22,6 +22,15 @@ app.get('/', (req, res) => {
   res.send('Chat server is running');
 });
 
+// Track connected users
+const users = {};
+
+const getRoomUsers = (room) => {
+  return Object.values(users)
+    .filter((u) => u.room === room)
+    .map((u) => u.username);
+};
+
 io.on('connection', (socket) => {
   console.log(`User connected: ${socket.id}`);
 
@@ -32,12 +41,19 @@ io.on('connection', (socket) => {
     // Leave previous room if any
     if (previousRoom) {
       socket.leave(previousRoom);
-      console.log(`${username} left room: ${previousRoom}`);
     }
     
     // Join new room
     socket.join(room);
-    console.log(`${username} joined room: ${room}`);
+    
+    // Track user state
+    users[socket.id] = { username, room };
+    
+    // Broadcast updated users list to both rooms
+    if (previousRoom) {
+      io.to(previousRoom).emit('room_users', getRoomUsers(previousRoom));
+    }
+    io.to(room).emit('room_users', getRoomUsers(room));
   });
 
   // Handle incoming message (scoped to room)
@@ -51,12 +67,25 @@ io.on('connection', (socket) => {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
     
-    // Broadcast message to room members only
     io.to(room).emit('receive_message', formattedMessage);
   });
 
+  // Handle typing status
+  socket.on('typing', (data) => {
+    const { room, username, isTyping } = data;
+    socket.to(room).emit('user_typing', { username, isTyping });
+  });
+
+  // Handle disconnect
   socket.on('disconnect', () => {
     console.log(`User disconnected: ${socket.id}`);
+    const user = users[socket.id];
+    if (user) {
+      const { room } = user;
+      delete users[socket.id];
+      // Update room users list
+      io.to(room).emit('room_users', getRoomUsers(room));
+    }
   });
 });
 
