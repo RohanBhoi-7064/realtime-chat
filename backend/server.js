@@ -22,8 +22,9 @@ app.get('/', (req, res) => {
   res.send('Chat server is running');
 });
 
-// Track connected users
+// Track connected users and messages history in memory
 const users = {};
+const messageHistory = [];
 
 const getRoomUsers = (room) => {
   return Object.values(users)
@@ -49,7 +50,11 @@ io.on('connection', (socket) => {
     // Track user state
     users[socket.id] = { username, room };
     
-    // Broadcast updated users list to both rooms
+    // Load room message history
+    const roomHistory = messageHistory.filter((msg) => msg.room === room);
+    socket.emit('load_history', roomHistory);
+    
+    // Broadcast updated users list
     if (previousRoom) {
       io.to(previousRoom).emit('room_users', getRoomUsers(previousRoom));
     }
@@ -67,6 +72,12 @@ io.on('connection', (socket) => {
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
     
+    // Save to history
+    messageHistory.push(formattedMessage);
+    if (messageHistory.length > 200) {
+      messageHistory.shift(); // Keep logs capped
+    }
+    
     io.to(room).emit('receive_message', formattedMessage);
   });
 
@@ -83,7 +94,6 @@ io.on('connection', (socket) => {
     if (user) {
       const { room } = user;
       delete users[socket.id];
-      // Update room users list
       io.to(room).emit('room_users', getRoomUsers(room));
     }
   });

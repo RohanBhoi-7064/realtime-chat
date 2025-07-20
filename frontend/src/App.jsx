@@ -33,6 +33,11 @@ function App() {
       setMessages((prev) => [...prev, msg])
     })
 
+    // Listen for room messages history loading
+    newSocket.on('load_history', (history) => {
+      setMessages(history)
+    })
+
     // Listen for room users changes
     newSocket.on('room_users', (users) => {
       setRoomUsers(users)
